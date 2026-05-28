@@ -16,12 +16,11 @@ import torchvision.transforms as T
 import matplotlib.pyplot as plt
 import os
 from PIL import Image, ImageDraw, ImageFont
-from datasets import build_dataset, get_coco_api_from_dataset
+from datasets import build_dataset, get_make_tta_transforms
 import opts
 from torch.utils.data import DataLoader
 
 from tools.colormap import colormap
-from datasets.rsvg import make_tta_transforms
 
 # os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH")
 os.environ["CUDA_VISIBLE_DEVICES"] = '0'
@@ -151,7 +150,7 @@ def evaluate(test_loader, model, args):
     # If TTA is enabled, prepare TTA transforms
     tta_threshold = getattr(args, 'tta_threshold', 0.95)
     if hasattr(args, 'use_tta') and args.use_tta:
-        tta_transforms = make_tta_transforms()
+        tta_transforms = get_make_tta_transforms(args.dataset_file)()
         print(f"Adaptive TTA enabled with {len(tta_transforms)} augmentations")
         print(f"TTA will be used only when initial max_score < {tta_threshold}")
     else:
@@ -510,10 +509,15 @@ def evaluate(test_loader, model, args):
     # Save results to file
     if save_results:
         # Save as CSV format
-        csv_save_path = os.path.join(save_results_path, f"inference_results_{version}_DIOR_new_64_val1.csv")
+        csv_save_path = os.path.join(save_results_path, f"inference_results.csv")
         with open(csv_save_path, 'w', newline='', encoding='utf-8') as f:
             if results_data:
-                writer = csv.DictWriter(f, fieldnames=results_data[0].keys())
+                all_keys = list(results_data[0].keys())
+                for row in results_data[1:]:
+                    for k in row.keys():
+                        if k not in all_keys:
+                            all_keys.append(k)
+                writer = csv.DictWriter(f, fieldnames=all_keys, extrasaction='ignore')
                 writer.writeheader()
                 for row in results_data:
                     # Convert list to string format to match CSV example

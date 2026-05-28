@@ -41,6 +41,31 @@ def get_args_parser():
                         help="Type of positional embedding to use on top of the image features")
     parser.add_argument('--num_feature_levels', default=4, type=int, help='number of feature levels')
 
+    # Visual prompt ablation
+    parser.add_argument(
+        '--disable_visualprompt',
+        action='store_true',
+        help='Disable visual prompts (PromptBank/PromptMemory) during training/inference.'
+    )
+
+    parser.add_argument(
+        '--vp_category_source',
+        default='desc_match',
+        type=str,
+        choices=('desc_match', 'first'),
+        help="How to derive visual-prompt category id. "
+             "'desc_match': first_vocab_match on raw description (earliest hit); "
+             "fallback to first vocab entry if no hit. "
+             "'first': always use the first vocab category (ablation)."
+    )
+    parser.add_argument(
+        '--vp_category_vocab_ann_dir',
+        default=None,
+        type=str,
+        help="Build category vocab from this Annotations dir "
+             "(XMLs must contain <object><name>). If not set, defaults to <rsvg_path>/Annotations."
+    )
+
     # TTA (Test Time Augmentation)
     parser.add_argument('--use_tta', action='store_true',
                         help='Use Test Time Augmentation during inference')

@@ -37,7 +37,8 @@ class VisproVG(nn.Module):
 
     def __init__(self, backbone, transformer, num_classes, num_queries, num_feature_levels,
                  num_frames, aux_loss=False, with_box_refine=False, two_stage=False,
-                 freeze_text_encoder=False):
+                 freeze_text_encoder=False,
+                 use_visual_prompt: bool = True):
 
         super().__init__()
         self.num_queries = num_queries
@@ -128,6 +129,7 @@ class VisproVG(nn.Module):
         self.poolout_module = RobertaPoolout(d_model=hidden_dim)
 
         # Visual prompts
+        self.use_visual_prompt = use_visual_prompt
         self.num_prompt_tokens_per_class = 4
         self.prompt_bank = PromptBank(num_classes=num_classes, hidden_dim=hidden_dim,
                                       num_tokens_per_class=self.num_prompt_tokens_per_class)
@@ -179,7 +181,7 @@ class VisproVG(nn.Module):
         text_word_features = text_word_features.permute(1, 0, 2)  # [length, batch_size, c]
         text_word_initial_features = text_word_features
 
-        if self.use_retrieval_prompt or True:
+        if self.use_visual_prompt:
             try:
                 batch_category_ids = []
                 for t_i in targets:
@@ -189,7 +191,7 @@ class VisproVG(nn.Module):
                 cat_ids_tensor = torch.as_tensor(batch_category_ids, device=text_word_features.device, dtype=torch.long)
                 if self.use_retrieval_prompt:
                     with torch.no_grad():
-                        feat_for_query = features[-1].tensors  # [(B*T), C, H, W]
+                        feat_for_query = features[-1].tensors  # [(B*T), C, H, W] 最后一层特征
                         proj_for_query = self.input_proj[-1]
                         q_src = proj_for_query(feat_for_query)
                         q_src = rearrange(q_src, '(b t) c h w -> b t c h w', b=b, t=t)
@@ -350,7 +352,7 @@ class VisproVG(nn.Module):
             out['aux_outputs'] = self._set_aux_loss(outputs_class, outputs_coord)
 
         try:
-            if self.use_retrieval_prompt:
+            if self.use_visual_prompt and self.use_retrieval_prompt:
                 feat0 = srcs[0]  # [(B*T), C, H, W]
                 c = feat0.shape[1]
                 feat0 = rearrange(feat0, '(b t) c h w -> b t c h w', b=b, t=t)
@@ -418,7 +420,9 @@ class VisproVG(nn.Module):
         return text_features
 
 class FINEBlock(nn.Module):
-    def __init__(self, dim, downsample='conv', upsample='bilinear'):
+    """CSGM: cross-attention based top-down cross-scale refinement."""
+
+    def __init__(self, dim):
         super().__init__()
         self.dim = dim
         self.align_high_to_low = lambda x, size: F.interpolate(x, size=size, mode='bilinear', align_corners=False)
@@ -426,9 +430,8 @@ class FINEBlock(nn.Module):
         self.to_k = nn.Conv2d(dim, dim, kernel_size=1)
         self.to_v = nn.Conv2d(dim, dim, kernel_size=1)
         self.proj = nn.Conv2d(dim, dim, kernel_size=1)
-        
         self._reset_parameters()
-    
+
     def _reset_parameters(self):
         nn.init.xavier_uniform_(self.to_q.weight)
         nn.init.xavier_uniform_(self.to_k.weight)
@@ -455,8 +458,7 @@ class FINEBlock(nn.Module):
         out = torch.bmm(attn, Vf)                         # [B,N,C]
         out = out.transpose(1, 2).reshape(B, C, Hl, Wl)   # [B,C,Hl,Wl]
         out = self.proj(out)                              # [B,C,Hl,Wl]
-        enhanced = feat_low * (1.0 + out)
-        return enhanced
+        return feat_low * (1.0 + out)
 
 class MLP(nn.Module):
     """ Very simple multi-layer perceptron (also called FFN)"""
@@ -638,7 +640,8 @@ def build(args):
         aux_loss=args.aux_loss,
         with_box_refine=args.with_box_refine,
         two_stage=args.two_stage,
-        freeze_text_encoder=args.freeze_text_encoder
+        freeze_text_encoder=args.freeze_text_encoder,
+        use_visual_prompt=(not getattr(args, 'disable_visualprompt', False)),
     )
     matcher = build_matcher(args)
     weight_dict = {}

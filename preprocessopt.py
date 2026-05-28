@@ -122,7 +122,6 @@ class DataProcessor:
                 original_indices = [int(line.strip()) for line in f.readlines()]
             
             with open("data/OPT_RSVG_processed/train.txt", "w") as f:
-                # 写入原始索引
                 for idx in original_indices:
                     f.write(f"{idx}\n")
                 

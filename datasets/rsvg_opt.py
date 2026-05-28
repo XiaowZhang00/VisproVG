@@ -16,13 +16,16 @@ import torch.utils.data as data
 import random
 import torch
 from torchvision import transforms as torch_transforms
+from pathlib import Path
+
+from category import collect_vocab, first_vocab_match
 
 def filelist(root, file_type):
     return [os.path.join(directory_path, f) for directory_path, directory_name, files in os.walk(root) for f in files if f.endswith(file_type)]
 
 class RSVGDataset(data.Dataset):
     def __init__(self, images_path, anno_path, imsize=1024, transform= None, augment= False,
-                 split='train', testmode=False):
+                 split='train', testmode=False, args=None):
         self.images = []
         self.images_path = images_path
         self.anno_path = anno_path
@@ -31,23 +34,28 @@ class RSVGDataset(data.Dataset):
         self.transform = transform
         self.split = split
         self.testmode = testmode
-        # self.query_len = max_query_len  # 40
-        # self.tokenizer = BertTokenizer.from_pretrained(bert_model, do_lower_case=True)
+        self.args = args
 
-        file = open('/data/LQVG-main/data/DIOR_RSVG_processed/' + split + '.txt', "r").readlines()
+        rsvg_root = Path(getattr(args, 'rsvg_path', 'data/OPT_RSVG_processed'))
+        split_file = rsvg_root / f'{split}.txt'
+        file = open(split_file, "r").readlines()
         Index = [int(index.strip('\n')) for index in file]
         count = 0
         annotations = filelist(anno_path, '.xml')
 
-        all_names = []
-        for ap in annotations:
-            root = ET.parse(ap).getroot()
-            for member in root.findall('object'):
-                name = member.find('name').text if member.find('name') is not None else None
-                if name is not None:
-                    all_names.append(name)
-        unique_names = sorted(list(set(all_names)))
-        self.name2id = {n: i for i, n in enumerate(unique_names)}
+        # Visual-prompt category: desc_match (default) or first
+        vp_source = getattr(args, 'vp_category_source', 'desc_match') if args is not None else 'desc_match'
+        self.vp_category_source = vp_source
+
+        vocab_dir = getattr(args, 'vp_category_vocab_ann_dir', None) if args is not None else None
+        if vocab_dir is None:
+            vocab_dir = str(rsvg_root / "Annotations")
+        xml_files = sorted(Path(vocab_dir).glob("*.xml"))
+        vocab = collect_vocab(xml_files) if xml_files else []
+        self.vocab = vocab
+        vocab_raw_sorted = sorted({v.raw for v in vocab}, key=lambda s: (s.lower(), s))
+        self.name2id = {n: i for i, n in enumerate(vocab_raw_sorted)}
+        self._fallback_cat_name = vocab_raw_sorted[0] if vocab_raw_sorted else None
 
         for anno_path in annotations:
             root = ET.parse(anno_path).getroot()
@@ -56,9 +64,13 @@ class RSVGDataset(data.Dataset):
                     imageFile = str(images_path) + '/' + root.find("./filename").text
                     box = np.array([int(member[2][0].text), int(member[2][1].text), int(member[2][2].text), int(member[2][3].text)],dtype=np.float32)
                     text = member[3].text
-                    name = member.find('name').text if member.find('name') is not None else None
-                    cat_id = self.name2id.get(name, -1)
-                    self.images.append((imageFile, box, text, cat_id, name))
+                    if self.vp_category_source == 'first':
+                        cat_name = self._fallback_cat_name
+                    else:
+                        hit = first_vocab_match(text or "", self.vocab or [])
+                        cat_name = hit.raw if hit is not None else self._fallback_cat_name
+                    cat_id = self.name2id.get(cat_name, -1) if cat_name is not None else -1
+                    self.images.append((imageFile, box, text, cat_id, cat_name))
                 count += 1
 
     def pull_item(self, idx):
@@ -153,7 +165,6 @@ def make_coco_transforms(image_set, cautious):
     normalize = T.Compose([T.ToTensor(), T.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])])
 
     scales = [512, 640, 768, 896, 1024]
-    # scales = [480, 512, 544, 576, 608, 640, 672, 704, 736, 768]
 
     max_size = 1024
     if image_set == "train":
@@ -195,8 +206,6 @@ def make_tta_transforms():
     
     return tta_transforms
 
-from pathlib import Path
-
 def build(image_set, args):
     root = Path(args.rsvg_path)
     assert root.exists(), f'provided YTVOS path {root} does not exist'
@@ -210,7 +219,14 @@ def build(image_set, args):
     img_folder = root / "JPEGImages"
     ann_file = root / "Annotations"
 
-    dataset = RSVGDataset(img_folder, ann_file, transform=make_coco_transforms(image_set, False), split=image_set, testmode=(image_set=='test'))
+    dataset = RSVGDataset(
+        img_folder,
+        ann_file,
+        transform=make_coco_transforms(image_set, False),
+        split=image_set,
+        testmode=(image_set == 'test'),
+        args=args,
+    )
     return dataset
 
 

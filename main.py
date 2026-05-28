@@ -14,8 +14,7 @@ from torch.utils.data import DataLoader, DistributedSampler
 
 import util.misc as utils
 import datasets.samplers as samplers
-from datasets.coco_eval import CocoEvaluator
-from datasets import build_dataset, get_coco_api_from_dataset
+from datasets import build_dataset
 from engine import train_one_epoch
 from models import build_model
 from models.postprocessors import build_postprocessors
@@ -30,7 +29,7 @@ def main(args):
     os.environ["MDETR_CPU_REDUCE"] = "1"
 
     args.masks = False
-    assert args.dataset_file in ["rsvg", "rsvg_mm", "refcoco", "refcoco+", "refcocog", "all"]
+    assert args.dataset_file in ["rsvg", "rsvg_opt", "dior_rsvg", "rsvg_mm", "refcoco", "refcoco+", "refcocog", "all"]
 
     utils.init_distributed_mode(args)
     print("git:\n  {}\n".format(utils.get_sha()))
@@ -128,26 +127,6 @@ def main(args):
         checkpoint_dict = pre_trained_model_to_finetune(checkpoint, args)
         model_without_ddp.load_state_dict(checkpoint_dict, strict=False)
         print("============================================>")
-
-
-    if args.dataset_file != "all":
-        dataset_names = [args.dataset_file]
-    else:
-        dataset_names = ["refcoco", "refcoco+", "refcocog"]
-
-
-    # build evaluator list for dataset_val
-    def build_evaluator_list(base_ds, dataset_name):
-        """Helper function to build the list of evaluators for a given dataset"""
-        evaluator_list = []
-        iou_types = ["bbox"]
-        if args.masks:
-            iou_types.append("segm")
-
-        evaluator_list.append(CocoEvaluator(base_ds, tuple(iou_types), useCats=False))
-        # TODO: currently ont support RefExpEvaluator (memory error)
-        return evaluator_list
-
 
 
     output_dir = Path(args.output_dir)
